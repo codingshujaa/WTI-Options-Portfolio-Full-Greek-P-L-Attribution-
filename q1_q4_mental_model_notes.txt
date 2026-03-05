@@ -1,0 +1,114 @@
+WTI Options Project Notes - Shuja
+
+Questions 1 to 4
+
+Question 1
+How I am thinking about it
+- I need one clean pricing function first so everything else is consistent.
+- Then I use small bumps to see how option value reacts to changes in futures price, vol and time.
+- That gives me Delta, Gamma, Vega and Theta for each leg.
+- After that I scale by contracts and multiplier so the output is in desk dollar terms.
+- Then I run the same process across F = 50 to 100 to see where risk changes.
+- Last I combine all legs to get the portfolio MTM profile and portfolio Gamma profile.
+
+Pseudocode
+1. Set constants
+   - F0, r, b, multiplier
+   - step_F, step_vol, step_time
+2. Build position table
+   - P1 long put 70
+   - P2 short put 55
+   - P3 short call 80
+3. Make function option_price(F, K, T, sigma, type)
+4. Make function greeks_fd(...)
+   - Delta from F up/down
+   - Gamma from F up/current/down
+   - Vega from vol up/down
+   - Theta from time up/down
+   - Vanna from cross bump in F and vol
+5. At F0 compute greeks per position
+6. Convert each greek to dollar greek
+   - greek * n * multiplier
+7. Create strip F = 50..100
+8. Recompute values on strip
+9. Plot per-position greek curves
+10. Sum by F to get portfolio MTM and portfolio Gamma
+11. Plot portfolio MTM and portfolio Gamma
+12. Write short interpretation
+
+Question 2
+- This is just a current market snapshot.
+- I add position greeks to get one portfolio greek number for each risk.
+- Then I check where total Delta flips sign on the strip.
+
+Pseudocode
+1. Use Q1 values at F0
+2. Sum across positions
+   - total Delta
+   - total Gamma
+   - total Vega
+   - total Theta
+   - total Vanna
+3. Show in a small table
+4. From portfolio Delta vs F
+   - find sign change
+   - if none, report none in [50,100]
+
+Question 3
+- This is a stress day with three moves at once.
+- Futures jump up, vol jumps up and one day passes.
+- I need true P&L from full repricing and estimated P&L from Greeks.
+- The difference between the two is residual.
+- I also want to see which greek actually drove portfolio P&L.
+
+Pseudocode
+1. Define shock
+   - dF = +17
+   - dVol = +0.20
+   - dT = -1/365
+2. For each position
+   - old_price at (F0, sigma, T)
+   - new_price at (F0+dF, sigma+dVol, T+dT)
+   - actual_pl = (new - old) * n * multiplier
+3. Build greek attribution for each position
+   - delta_pl = Delta * dF
+   - gamma_pl = 0.5 * Gamma * dF^2
+   - vega_pl = Vega * dVol
+   - vanna_pl = Vanna * dF * dVol
+   - theta_pl = Theta * dT
+   - attributed_pl = sum of all
+4. residual = actual_pl - attributed_pl
+5. Sum all positions for portfolio totals
+6. Add contribution shares
+   - each greek_pl / attributed_pl
+7. Show table
+8. Add practical chart
+   - bar chart of portfolio greek contributions
+9. Write short conclusion
+   - biggest loss position
+   - biggest greek driver
+   - approximation quality
+
+Question 4
+- Q3 looked at one large move.
+- Q4 checks where approximation starts to fail as move size increases.
+- Keep vol and time fixed.
+- Move futures from -20 to +20 around F0.
+- Compare full repricing P&L to Delta+Gamma estimate.
+
+Pseudocode
+1. Create range dF = -20..+20
+2. For each dF
+   - F_new = F0 + dF
+   - actual_pl = full repricing minus old portfolio value
+   - approx_pl = total_Delta * dF + 0.5 * total_Gamma * dF^2
+   - residual = actual_pl - approx_pl
+   - residual_pct = abs(residual) / abs(actual_pl)
+3. Plot actual, approx, residual on one chart
+4. Mark dF = +17 with vertical line
+5. Find first dF where residual_pct > 5%
+6. Show that dF in a small table
+7. Write short interpretation
+   - local greeks are fine for small moves
+   - full repricing is needed for large event moves
+

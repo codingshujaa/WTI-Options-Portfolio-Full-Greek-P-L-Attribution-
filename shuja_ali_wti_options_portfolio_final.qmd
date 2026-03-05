@@ -1,0 +1,412 @@
+---
+title: "WTI Options Portfolio: Full Greek P&L Attribution"
+subtitle: "Individual Project"
+date: "`r Sys.Date()`"
+author: "Shuja Ali"
+format:
+  html:
+    theme: cosmo
+    embed-resources: true
+    page-layout: full
+    toc: true
+    toc-location: left
+    grid:
+      margin-width: 200px
+      body-width: 1000px
+    resource:
+      - "*.js"
+      - "*.mp3"
+editor: source
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+echo = TRUE,
+warning = FALSE,
+message = FALSE)
+options(scipen = 999)
+
+library(tidyverse)
+library(gt)
+library(RTL)
+library(gridExtra)
+
+F_0 <- 73.00
+r <- 0.04
+mult <- 1000
+b <- 0   # for futures options (Black-76 setup in GBSOption)
+
+step_F <- 0.25
+step_v <- 0.005
+step_t <- 1 / 365
+
+port <- dplyr::tribble(
+  ~pos, ~type,   ~K,     ~T2M,   ~sigma,  ~n,
+  "P1", "put",   70.00,  3/12,   0.3500,  +2000L,
+  "P2", "put",   55.00,  3/12,   0.4200,  -2000L,
+  "P3", "call",  80.00,  3/12,   0.3000,  -2000L
+)
+
+price_wti <- function(F ,K ,T2M,sigma ,type){
+RTL::GBSOption(S = F, X = K ,T2M = T2M, r = r, b = b,
+sigma = sigma, type = type)$price}
+
+greeks_fd <- function(F,K,T2M, sigma,type , h = step_F, k = step_v, m = step_t){
+price_base <- price_wti(F,K,T2M, sigma,type)
+
+price_F_up  <- price_wti(F + h, K,T2M, sigma ,type)
+price_F_down<- price_wti(F - h,K,T2M,sigma,type)
+
+price_vol_up<- price_wti(F, K, T2M, sigma + k,type)
+price_vol_down <- price_wti(F, K, T2M,sigma - k, type)
+
+price_time_up<- price_wti(F, K,T2M + m,sigma, type)
+price_time_down <- price_wti(F,K, T2M - m, sigma,type)
+
+price_F_up_vol_up <- price_wti(F + h, K,T2M, sigma + k, type)
+price_F_up_vol_down <- price_wti(F + h,K,T2M,sigma - k, type)
+price_F_down_vol_up<- price_wti(F - h, K, T2M, sigma + k,type)
+price_F_down_vol_down <- price_wti(F - h, K,T2M, sigma - k,type)
+
+list(delta = (price_F_up - price_F_down)/(2 * h),gamma = (price_F_up - 2*price_base + price_F_down)/(h^2),vega = (price_vol_up - price_vol_down) / (2*k),
+theta =(price_time_up - price_time_down)/(2 * m),vanna = (price_F_up_vol_up - price_F_up_vol_down - price_F_down_vol_up + price_F_down_vol_down)/(4 * h * k))
+}
+```
+
+# Description
+
+You are a risk analyst at an energy trading desk. The desk holds a portfolio of WTI crude oil options — specifically, options on NYMEX CL futures contracts.
+
+Your role is to:
+
++ Build a full-Greek P&L attribution framework: the standard tool used on trading desks to explain daily P&L movements across **Delta** (directional exposure), **Gamma** (curvature), **Vega** (volatility sensitivity), **Vanna** (sensitivity of delta to volatility), and **Theta** (time decay).
++ You are expected to understand contracts and use the right option model and specifications in the `RTL` package.
++ Tell me in your own words the portfolio's risk profile, how the Greeks interact, and what this means for a desk managing this book in practice.
++ No AI use in any shape or form and assignment submitted should be a github repo that I can clone and assess.
+
+# Objective
+
+1. Compute numerical Greeks for each position and for the overall portfolio across the full WTI price range ($50–$100/bbl).
+2. Interpret the portfolio's mark-to-market profile and explain how changing Gamma across strike levels affects delta-hedging in practice.
+3. Build a complete P&L attribution framework — Delta, Gamma, Vega, Vanna, and Theta — and verify it accurately explains overnight P&L under a realistic market move.
+4. Critically evaluate where and why the linear/quadratic approximation breaks down as spot moves away from current market.
+
+# Exposure
+
+```{r exposure_table, echo=FALSE}
+dplyr::tribble(
+  ~Position, ~Type,  ~`Strike K ($/bbl)`, ~Maturity, ~`Impl. Vol`, ~Contracts,
+  "P1", "Put",  70.00, "3M", "35.00%", "+2,000 long",
+  "P2", "Put",  55.00, "3M", "42.00%", "-2,000 short",
+  "P3", "Call", 80.00, "3M", "30.00%", "-2,000 short"
+) |>
+  gt::gt() |>
+  gt::tab_header(
+    title    = "WTI Options Portfolio",
+    subtitle = "Three-way collar: long put spread + short OTM call  |  F\u2080 = $73/bbl"
+  ) |>
+  gt::fmt_number(columns = `Strike K ($/bbl)`, decimals = 2)
+```
+
+**Market parameters**: current WTI futures price F₀ = **$73.00/bbl**, risk-free rate r = **4.00%** (annualised, continuously compounded).
+
+Select the appropriate pricing model from the `RTL` package for options on WTI crude oil futures. Consider the nature of the underlying contract — a NYMEX CL futures — when choosing the model and setting its cost-of-carry parameter.
+
+# Question 1 (9 points)
+
+For **each position**, compute the following Greeks **numerically** using central differences evaluated at `F_0`:
+
++ **Delta** (∂V/∂F)
++ **Gamma** (∂²V/∂F²)
++ **Vega** (∂V/∂σ)
++ **Theta** (∂V/∂T)
+
+**Step size selection**: For each Greek, choose an appropriate finite-difference step size and explain your reasoning. A good step is small enough that the finite difference accurately approximates the true derivative, but not so small that floating-point subtraction errors dominate. Consider the natural scale of each risk factor (price in $/bbl, vol as a decimal, time in years) and any special considerations for the short-dated options in this portfolio.
+
+**Dollar scaling**: Each raw numerical derivative gives the option price change **per barrel** for a unit move in the risk factor. To express the Greek as a total dollar P&L impact for a position, multiply by `n × mult`, where `n` is the signed contract count (positive = long, negative = short) and `mult = 1,000 bbl/contract`. For example, a delta of 0.50/bbl for a 3,000-contract long position means the desk gains or loses 0.50 × 3,000 × 1,000 = $1,500,000 per $1/bbl move in WTI.
+
+Create plots showing each Greek vs. futures price over F ∈ [50, 100], with one line per position.
+
+**d.** Compute the **portfolio mark-to-market (MTM)** value and **portfolio Gamma** across F ∈ [50, 100]. Plot them on two separate panels. In 3–5 sentences, explain:
+
+- What the MTM profile shape reveals about the portfolio's net directionality and curvature.
+- Where portfolio Gamma is highest and lowest across the price range, and why those regions correspond to specific positions.
+- What the changing Gamma means for a delta-hedger rebalancing daily as WTI moves through the $50–$100 range.
+
+```{r q1}
+cat("Model used here is RTL::GBSOption with b = 0 (futures option setup for CL futures).\n\n")
+
+tibble::tibble(
+Greek = c("Delta/Gamma wrt futures price F", "Vega wrt implied vol sigma", "Theta wrt T2M"),
+`Step Size` = c(step_F, step_v, step_t),
+`Why this scale` = c(
+"Quarterdollar move keeps finitedifference stable and still local.",
+"0.5 vol points captures local vol sensitivity without numerical noise.",
+"1 day in year units aligns with short dted risk and scenario horizon.")) %>%
+gt::gt() %>%
+gt::tab_header(title = "Finite Difference Steps")
+
+#current greeks first at F0
+snap_now <- port %>%
+mutate(price = purrr::pmap_dbl(list(K, T2M, sigma, type),~ price_wti(F = F_0, K = ..1, T2M = ..2, sigma = ..3, type = ..4)),
+fd = purrr::pmap(list(K, T2M, sigma, type),~ greeks_fd(F = F_0, K = ..1, T2M = ..2, sigma = ..3, type = ..4)),delta = purrr::map_dbl(fd, "delta"),gamma = purrr::map_dbl(fd, "gamma"),vega = purrr::map_dbl(fd, "vega"),theta = purrr::map_dbl(fd, "theta"),vanna = purrr::map_dbl(fd, "vanna"),mtm_dol = price * n * mult,delta_dol = delta * n * mult,gamma_dol= gamma * n * mult,
+vega_dol = vega  * n * mult,
+theta_dol = theta * n * mult,
+vanna_dol = vanna * n * mult) %>%
+select(-fd)
+greeks_at_F0 <- snap_now
+
+f_strip <- seq(50, 100, by = 1)
+
+#running them across whole futures price strip
+curve_scan <- tidyr::crossing(F = f_strip, port) %>%
+mutate(price = purrr::pmap_dbl(list(F, K, T2M, sigma, type),~ price_wti(F = ..1, K = ..2, T2M = ..3, sigma = ..4, type = ..5)),
+fd = purrr::pmap(list(F, K, T2M, sigma, type),~ greeks_fd(F = ..1, K = ..2, T2M = ..3, sigma = ..4, type = ..5)),delta = purrr::map_dbl(fd, "delta"),gamma = purrr::map_dbl(fd, "gamma"),vega = purrr::map_dbl(fd, "vega"),theta = purrr::map_dbl(fd, "theta"),
+mtm_dol= price * n * mult,delta_dol = delta * n * mult,gamma_dol= gamma * n * mult,
+vega_dol  = vega  * n * mult,
+theta_dol= theta * n * mult) %>%
+select(-fd)
+greek_curve <- curve_scan
+
+greek_curve %>%
+select(F, pos, delta_dol, gamma_dol, vega_dol, theta_dol) %>%
+tidyr::pivot_longer(cols = c(delta_dol, gamma_dol, vega_dol, theta_dol),names_to = "greek",values_to = "value") %>%
+mutate(greek = dplyr::recode(greek,delta_dol = "Delta ($ per $1 move in F)",
+gamma_dol= "Gamma ($ per $1^2 move in F)",
+vega_dol= "Vega ($ per +1.00 sigma)",
+theta_dol = "Theta ($ per +1 year in T2M)")) %>%
+ggplot2::ggplot(ggplot2::aes(x = F, y = value, color = pos)) +
+ggplot2::geom_line(linewidth = 1) +
+ggplot2::facet_wrap(~greek,scales = "free_y", ncol = 2) +
+ggplot2::labs(title = "Greek ladders by leg across WTI futures strip",x = "WTI Futures Price ($/bbl)",y = "Dollar Greek",color = "Position") +
+ggplot2::theme_minimal()
+
+book_shape <- greek_curve %>%
+group_by(F) %>%
+summarize(port_mtm = sum(mtm_dol),
+port_gamma = sum(gamma_dol),
+port_delta = sum(delta_dol),
+.groups = "drop")
+portfolio_profile <- book_shape
+
+p_mtm <- portfolio_profile %>%
+ggplot2::ggplot(ggplot2::aes(x = F, y = port_mtm)) +
+ggplot2::geom_line(color = "blue", linewidth = 1) +
+ggplot2::labs(title = "Portfolio MTM (Full Revaluation)",x = "WTI Futures Price ($/bbl)",y = "Portfolio MTM ($)") +
+ggplot2::theme_minimal()
+
+p_gamma <- portfolio_profile %>%
+ggplot2::ggplot(ggplot2::aes(x = F, y = port_gamma)) +
+ggplot2::geom_line(color = "firebrick", linewidth = 1) +
+ggplot2::labs(title = "Portfolio Gamma",x = "WTI Futures Price ($/bbl)",y = "Portfolio Gamma ($ per $1^2)") +
+ggplot2::theme_minimal()
+
+gridExtra::grid.arrange(p_mtm, p_gamma, ncol = 1)
+
+cat(
+"\nGamma is highest around F = 65 and lowest around F = 50.\n",
+"That spread already tells me this book will not behave the same way across the strip and hedge pressure will be uneven.\n",
+"The MTM curve confirms it because the line is clearly curved and not linear so this is not a pure delta position.\n",
+"The long 70 put is doing most of the convexity work near its strike and the short 55 put plus short 80 call pull curvature away in other regions.\n",
+"In practice this means hedge timing matters a lot because when WTI enters high-gamma pockets delta can move quickly even on small price changes and waiting too long to rebalance can create avoidable slippage.\n", sep = ""
+)
+```
+
+# Question 2 (3 points)
+
+Sum Greeks across positions to show **portfolio-level Greeks** at the current market. Present in a `gt::gt()` table. At approximately what futures price does the portfolio delta change sign?
+
+```{r q2}
+portfolio_greeks_F0 <- greeks_at_F0 %>%
+summarize(delta_dol = sum(delta_dol),gamma_dol = sum(gamma_dol),vega_dol  = sum(vega_dol),theta_dol = sum(theta_dol),vanna_dol = sum(vanna_dol))
+
+portfolio_greeks_F0 %>%
+mutate(`Delta ($ / $1 F)` = delta_dol,`Gamma ($ / $1^2 F)` = gamma_dol,`Vega ($ / +1.00 sigma)` = vega_dol,`Theta ($ / +1 year T2M)` = theta_dol,`Vanna ($ / ($1 F x +1.00 sigma))` = vanna_dol)%>%
+select(-delta_dol, -gamma_dol, -vega_dol, -theta_dol, -vanna_dol) %>%
+gt::gt() %>%
+gt::tab_header(title = "Portfolio Greeks at current market (F0 = 73)") %>%
+gt::fmt_currency(columns = everything(), decimals = 0)
+
+cat("\n no sign change in [50,100].\n")
+```
+
+# Question 3 (8 points)
+
+Overnight, US-Iran tensions escalate sharply. The US strikes Iranian nuclear facilities; Iran retaliates by mining the Strait of Hormuz. WTI gaps up at the open:
+
++ WTI futures: F moves from **73.00** to **90.00** (+$17.00/bbl)
++ Implied volatility: each position's sigma spikes by **+0.20** (20 vol points)
++ Time: **1 calendar day** passes
+
+For each position and for the portfolio total, compute:
+
+1. **Actual P&L**: full revaluation at new F, new sigma, new T. P&L = (new price − old price) × n × mult.
+2. **Attributed P&L**: ΔV ≈ (Delta × ΔF) + (½ × Gamma × ΔF²) + (Vega × Δσ) + (Vanna × ΔF × Δσ) + (Theta × Δt), scaled to dollars.
+3. **Unexplained residual**: Actual − Attributed.
+4. **Attribution breakdown**: what share (%) of Attributed P&L comes from each Greek?
+
+**Vanna** (∂²V/∂F∂σ) measures how delta changes as volatility moves. With both a large spot jump and a large vol spike coinciding, Vanna is non-negligible. Use a central-difference cross-partial:
+
+$$\text{Vanna} = \frac{V(F+h, \sigma+k) - V(F+h, \sigma-k) - V(F-h, \sigma+k) + V(F-h, \sigma-k)}{4 \cdot h \cdot k}$$
+
+with h = `step_S` and k = `step_v`. The Vanna P&L contribution is Vanna × ΔF × Δσ.
+
+Present all results in a `gt::gt()` table. Which position dominates the loss? Is the Greek attribution a reliable approximation here, and why or why not?
+
+```{r q3}
+dF <- 17
+dSigma <- 0.20
+dT <- -1 / 365
+F_new <- F_0 + dF
+
+shock_lines <- greeks_at_F0 %>%
+mutate(sigma_new = sigma + dSigma,T2M_new = T2M + dT,price_new = purrr::pmap_dbl(list(K, T2M_new, sigma_new, type),
+~ price_wti(F = F_new, K = ..1, T2M = ..2, sigma = ..3, type = ..4)),
+actual_pl = (price_new - price) * n * mult,delta_pl = delta_dol * dF,gamma_pl = 0.5 * gamma_dol * dF^2,vega_pl  = vega_dol * dSigma,vanna_pl = vanna_dol * dF * dSigma,theta_pl = theta_dol * dT,
+attributed_pl = delta_pl + gamma_pl + vega_pl + vanna_pl + theta_pl,residual_pl = actual_pl - attributed_pl,
+delta_share = dplyr::if_else(abs(attributed_pl) > 1,delta_pl/attributed_pl, NA_real_),
+gamma_share = dplyr::if_else(abs(attributed_pl) > 1, gamma_pl / attributed_pl, NA_real_),
+vega_share= dplyr::if_else(abs(attributed_pl) > 1,vega_pl /attributed_pl,NA_real_),
+vanna_share= dplyr::if_else(abs(attributed_pl) > 1,vanna_pl/attributed_pl, NA_real_),
+theta_share = dplyr::if_else(abs(attributed_pl) > 1,theta_pl / attributed_pl,NA_real_))
+scenario_results <- shock_lines
+
+shock_total <- scenario_results %>%
+summarize(pos = "Portfolio",actual_pl = sum(actual_pl),delta_pl = sum(delta_pl),gamma_pl = sum(gamma_pl),vega_pl = sum(vega_pl),vanna_pl = sum(vanna_pl),theta_pl = sum(theta_pl),attributed_pl = sum(attributed_pl),residual_pl = sum(residual_pl),
+delta_share= dplyr::if_else(abs(attributed_pl) > 1,delta_pl / attributed_pl, NA_real_),
+gamma_share = dplyr::if_else(abs(attributed_pl) > 1, gamma_pl /attributed_pl, NA_real_),
+vega_share= dplyr::if_else(abs(attributed_pl) > 1,vega_pl / attributed_pl, NA_real_),
+vanna_share = dplyr::if_else(abs(attributed_pl) > 1, vanna_pl /attributed_pl, NA_real_),
+theta_share= dplyr::if_else(abs(attributed_pl) > 1,theta_pl / attributed_pl, NA_real_))
+scenario_total <- shock_total
+
+shock_book <- dplyr::bind_rows(
+scenario_results %>%
+select(pos, actual_pl, delta_pl, gamma_pl, vega_pl, vanna_pl, theta_pl,
+attributed_pl, residual_pl, delta_share, gamma_share, vega_share, vanna_share, theta_share),
+scenario_total)
+scenario_tbl <- shock_book
+
+scenario_tbl %>%
+gt::gt() %>%
+gt::tab_header(title = "Iran shock: actual P&L vs Greek attribution") %>%
+gt::fmt_currency(columns = c(actual_pl,delta_pl, gamma_pl,vega_pl, vanna_pl,theta_pl, attributed_pl,residual_pl),
+decimals = 0) %>%
+gt::fmt_percent(columns = c(delta_share, gamma_share,vega_share, vanna_share,theta_share),
+decimals = 1) %>%
+gt::cols_width( pos ~ gt::px(85),
+c(actual_pl,delta_pl, gamma_pl,vega_pl, vanna_pl, theta_pl,attributed_pl,residual_pl) ~ gt::px(120),
+c(delta_share, gamma_share, vega_share, vanna_share, theta_share) ~ gt::px(95)) %>%
+gt::tab_style(style = gt::cell_text(whitespace = "nowrap"),
+locations = list(gt::cells_body(columns = everything()),
+gt::cells_column_labels(columns = everything())))
+
+# which greek actually drove the portfolio on this shock
+scenario_total %>%
+select(delta_pl,gamma_pl, vega_pl,vanna_pl, theta_pl) %>%
+tidyr::pivot_longer(cols = everything(), names_to = "greek", values_to = "pnl") %>%
+mutate(greek = dplyr::recode(greek,
+delta_pl = "Delta",gamma_pl = "Gamma",
+vega_pl  = "Vega",vanna_pl = "Vanna",theta_pl = "Theta"),
+direction = if_else(pnl >= 0, "positive", "negative")) %>%
+ggplot(aes(x = reorder(greek, pnl), y = pnl, fill = direction)) +
+geom_col(width = 0.7) +coord_flip() +
+scale_fill_manual(values = c(positive = "steelblue", negative = "firebrick")) +
+labs(title = "Portfolio Greek contribution under Iran shock",
+x = "",y = "P&L contribution ($)",fill = "") +theme_minimal()
+
+cat(
+"\nBiggest line-item loss is P3.\n",
+"Biggest Greek driver on that line is Delta.\n",
+"Portfolio residual is about 2.9% of actual P&L, so the approximation helps but is not tight in a gap move like this.\n",
+sep = "")
+```
+
+# Question 4 (4 points)
+
+The Iran war scenario (ΔF = +$17) is an extreme move. How well does the Greek approximation hold as WTI moves further from the current market?
+
+Holding vol and time constant at their initial values, compute Actual P&L (full revaluation) and Attributed P&L (Delta + Gamma only) for the portfolio across ΔF ∈ [–20, +20] in $1 increments.
+
+**a.** Plot Actual, Attributed, and the Residual on the same chart. Mark the Iran war move (ΔF = +17) with a vertical line.
+
+**b.** At what ΔF does the absolute residual first exceed 5% of the absolute Actual P&L? Report in a `gt::gt()` table. What does this tell you about using Greeks for risk management in extreme scenarios?
+
+```{r q4}
+old_total <- sum(greeks_at_F0$mtm_dol)
+
+move_scan <- tibble::tibble(dF = -20:20) %>%
+mutate(F_new = F_0 + dF,new_total = purrr::map_dbl(F_new,
+~ sum(purrr::pmap_dbl(list(port$K, port$T2M, port$sigma, port$type, port$n),
+~ price_wti(F = .x, K = ..1, T2M = ..2, sigma = ..3, type = ..4) * ..5 * mult))),
+actual_pl = new_total - old_total,
+attributed_pl = portfolio_greeks_F0$delta_dol * dF + 0.5 * portfolio_greeks_F0$gamma_dol * dF^2,
+residual_pl = actual_pl - attributed_pl)
+q4_curve <- move_scan
+
+q4_curve %>%
+select(dF, actual_pl, attributed_pl, residual_pl) %>%
+tidyr::pivot_longer(cols = c(actual_pl, attributed_pl, residual_pl),names_to = "series",values_to = "value") %>%
+mutate(series = dplyr::recode(series,actual_pl = "Actual P&L",attributed_pl = "Attributed P&L (Delta+Gamma)",residual_pl = "Residual")) %>%
+ggplot2::ggplot(ggplot2::aes(x = dF, y = value, color = series)) +
+ggplot2::geom_line(linewidth = 1) +
+ggplot2::geom_vline(xintercept = 17, linetype = "dashed", color = "black") +
+ggplot2::labs(
+title = "Portfolio P&L approximation across spot moves",
+subtitle = "Dashed line marks Iran war shock (Delta F = +17)",
+x = "Delta F ($/bbl)",y = "P&L ($)",color = "") +
+ggplot2::theme_minimal()
+
+break_pt<- q4_curve %>%
+filter(dF != 0, abs(actual_pl) > 1) %>%
+mutate(residual_pct = abs(residual_pl) / abs(actual_pl)) %>%
+arrange(abs(dF), dF) %>%
+filter(residual_pct > 0.05) %>%
+slice(1)
+q4_break <- break_pt
+
+if (nrow(q4_break) == 0) {
+q4_break_tbl <- tibble::tibble(
+`First |Delta F| where |Residual| > 5% of |Actual|` = "Not reached in [-20, +20]",
+`Residual % of Actual` = NA_real_)
+} else {
+q4_break_tbl<- tibble::tibble(
+`First |Delta F| where |Residual| > 5% of |Actual|` = q4_break$dF,
+`Residual % of Actual` = q4_break$residual_pct)
+}
+
+q4_break_tbl %>%
+gt::gt() %>%
+gt::tab_header(title = "Q4(b): Where delta-gamma starts to lose grip") %>%
+gt::fmt_percent(columns = `Residual % of Actual`, decimals = 2)
+
+q4_break_dF <- if (nrow(q4_break) == 0) NA_real_ else q4_break$dF
+
+cat(
+"\nAs the move gets bigger, higherorder effects take over and the residual widens quickly.\n",
+"So for tail events, desks lean on full revaluation and scenario ladders, not only local Greeks.\n",
+sep = ""
+)
+```
+
+# Question 5 (6 points)
+
+Discuss the key learnings and insights from a Greek risk management perspective. Your explanation must:
+
++ Interpret the **full revaluation MTM profile** from Q1(d): describe the portfolio's curvature structure across the $50–$100 range. Identify the regions of maximum and minimum Gamma. Explain what the changing Gamma means for a desk running this portfolio — specifically, how frequently delta rebalancing is needed as WTI moves through the strikes.
++ Interpret the **full revaluation P&L and Gamma profiles** from Q1(d): describe the portfolio's curvature structure and identify which positions drive positive vs negative Gamma regions.
++ Identify which position and which Greek drove the largest loss in the Iran war scenario, and explain why that was predictable from the portfolio structure.
++ Explain the role of **Vanna**: why is it non-trivial when both a large spot jump and a large vol spike occur simultaneously?
++ Explain why the Greek approximation (Q4) breaks down at extreme moves, and what this means for a real desk managing this book.
+
+Pay particular attention to why textbook delta-hedging assumptions break down in geopolitical gap scenarios, and what risk tools a real energy desk would use instead.
+
+In my Q1 output the MTM line is clearly curved and not straight. I also get gamma highest near 65 and lowest near 50. That happens in this specific portfolio because all three strikes are packed between 55 and 80 so curvature naturally concentrates in that band.
+
+My results also show that hedge behavior can change quickly even when spot moves by small amounts. This is because the long 70 put adds convexity near 70 and the short 55 put and short 80 call pull convexity the other way in nearby regions. So the same hedge ratio does not stay reliable across the whole strip.
+
+In my Iran shock table the biggest loss is P3 and the main Greek driver is Delta. That fits this portfolio because P3 is a short 80 call and the market jumped to 90 in one move. The vol spike then made short option risk worse and added more loss pressure.
+
+In my attribution output Vanna is not a tiny leftover term and it is meaningful in this event. The reason is simple in this shock both spot and implied vol moved together and that is exactly when the spot vol interaction matters most. If I ignore that interaction some of the P and L explanation is missing.
+
+From my Q4 chart the local approximation starts to break around Delta F equals minus 1. That tells me local Greeks are fine for small moves but not strong enough for event days. A better desk process is to run a full repricing sweep across a price ladder and a volatility ladder before the open and then set clear hedge trigger bands for intraday risk control.
